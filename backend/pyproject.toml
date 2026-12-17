@@ -1,0 +1,26 @@
+[project]
+name = "courtvision-backend"
+version = "0.1.0"
+description = "Clean-room SwingVision-inspired tennis AI analysis and Multi-POV video compositor backend"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.115.0",
+  "uvicorn[standard]>=0.30.0",
+  "python-multipart>=0.0.12",
+  "pydantic>=2.9.0",
+  "numpy>=2.0.0",
+  "scipy>=1.14.0",
+  "pillow>=10.4.0",
+  "opencv-python-headless>=4.10.0",
+  "imageio-ffmpeg>=0.5.1",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.3.0",
+  "httpx>=0.27.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

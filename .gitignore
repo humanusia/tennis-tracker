@@ -1,0 +1,26 @@
+# dependencies
+node_modules/
+
+# hasil build
+dist/
+build/
+.next/
+out/
+
+# file rahasia (jaga-jaga)
+.env
+.env.local
+.env.*.local
+
+# logs
+*.log
+
+# editor & sistem
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# lain-lain
+.cache/
+coverage/
