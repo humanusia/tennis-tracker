@@ -127,7 +127,7 @@ def render_top_view_panel(
                     continue
                 bx, by = w2p(s.bounce_pos_m[0], s.bounce_pos_m[1])
                 col = (80, 225, 115) if s.in_bounds is not False else (75, 75, 240)
-                cv2.circle(panel, (bx, by), 3, col, -1, cv2.LINE_AA)
+                cv2.circle(panel, (bx, by), 2, col, -1, cv2.LINE_AA)
         if (
             active_shot is not None
             and active_shot.bounce_frame is not None
@@ -136,27 +136,28 @@ def render_top_view_panel(
         ):
             bx, by = w2p(active_shot.bounce_pos_m[0], active_shot.bounce_pos_m[1])
             col = (80, 225, 115) if active_shot.in_bounds is not False else (75, 75, 240)
-            cv2.circle(panel, (bx, by), 4, col, -1, cv2.LINE_AA)
+            cv2.circle(panel, (bx, by), 3, col, -1, cv2.LINE_AA)
 
     # Rally-bounded flowing multi-shot ribbon (breaks cleanly across rally boundaries & >10f gaps)
     use_yellow = getattr(overlays, "trail_color_mode", "yellow") == "yellow"
     col = (44, 242, 214) if use_yellow else SHOT_COLORS_BGR.get(
         active_shot.shot_type if active_shot else "unknown", (100, 242, 190)
     )
-    if active_shot is not None and len(active_shot.trajectory_3d) >= 2:
+    traveled_traj = [p for p in active_shot.trajectory_3d if p.frame_idx <= frame_idx] if active_shot is not None else []
+    if len(traveled_traj) >= 2:
         prev_layer = panel.copy()
-        for i in range(1, len(active_shot.trajectory_3d)):
+        for i in range(1, len(traveled_traj)):
             cv2.line(
                 prev_layer,
-                w2p(active_shot.trajectory_3d[i - 1].x_m, active_shot.trajectory_3d[i - 1].y_m),
-                w2p(active_shot.trajectory_3d[i].x_m, active_shot.trajectory_3d[i].y_m),
+                w2p(traveled_traj[i - 1].x_m, traveled_traj[i - 1].y_m),
+                w2p(traveled_traj[i].x_m, traveled_traj[i].y_m),
                 col,
                 1,
                 cv2.LINE_AA,
             )
-        panel = cv2.addWeighted(prev_layer, 0.22, panel, 0.78, 0)
+        panel = cv2.addWeighted(prev_layer, 0.10, panel, 0.90, 0)
 
-    active_ribbon = extract_active_rally_ribbon(analysis, frame_idx, window_frames=32, max_gap_frames=10)
+    active_ribbon = extract_active_rally_ribbon(analysis, frame_idx, window_frames=10, max_gap_frames=5)
     if len(active_ribbon) >= 2:
         kink_frames = {s.hit_frame for s in analysis.shots} | {
             s.bounce_frame for s in analysis.shots if s.bounce_frame is not None
@@ -171,8 +172,8 @@ def render_top_view_panel(
                 p0 = (int(round(smooth_2d[i - 1][0])), int(round(smooth_2d[i - 1][1])))
                 p1 = (int(round(smooth_2d[i][0])), int(round(smooth_2d[i][1])))
                 u_prog = i / float(n_sm - 1)
-                rib_a = int(round(255.0 * (0.10 + 0.88 * (u_prog ** 1.3))))
-                rib_w = 1 if u_prog < 0.55 else 2
+                rib_a = int(round(255.0 * (0.04 + 0.92 * (u_prog ** 1.6))))
+                rib_w = 1
                 cv2.line(rib_mask, p0, p1, rib_a, rib_w, cv2.LINE_AA)
             a_f = (rib_mask.astype(np.float32) / 255.0)[..., None]
             col_f = np.array([float(col[0]), float(col[1]), float(col[2])], dtype=np.float32)

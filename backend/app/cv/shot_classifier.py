@@ -307,29 +307,45 @@ def classify_shots(
             and ball_v <= player_pt.bbox[1] + max(24.0, player_pt.bbox[3] - player_pt.bbox[1]) * 0.25
         )
         shot_type: ShotType
+        shot_confidence = 0.5
         if is_first_of_rally and is_near_baseline and (
             wrist_above_head or hz >= 1.65 or ball_above_shoulder or (arc.peak_height_m >= 1.95 and hz >= 1.38)
         ):
             shot_type = "serve"
+            shot_confidence = 0.92 if (wrist_above_head or hz >= 2.2) else 0.78
         elif (not is_first_of_rally) and abs(hy) <= 9.2 and (wrist_above_head or hz >= 1.88):
             shot_type = "overhead"
+            shot_confidence = 0.88 if wrist_above_head else 0.74
         elif is_short_dropshot:
             shot_type = "slice"
+            shot_confidence = 0.68
         elif (
             (not is_first_of_rally)
             and (prev_arc is not None)
             and (not prev_had_bounce)
             and is_forward_court
+            and hz < 1.88
         ):
             shot_type = "volley"
-        elif arc.spin == "slice" and arc.speed_kmh < 78.0 and abs(hy) > 5.0:
+            shot_confidence = 0.8
+        elif (
+            arc.spin == "slice"
+            and arc.spin_confidence >= 0.5
+            and arc.speed_kmh < 78.0
+            and abs(hy) > 5.0
+            and hz < 1.6
+        ):
+            # Slice needs spin evidence, not just a weak spin label.
             shot_type = "slice"
+            shot_confidence = 0.62
         else:
             # Forehand vs Backhand: prefer YOLOv8-Pose + pixel anatomy, fallback to 3D foot_x
             if two_hand_bh:
                 shot_type = "backhand"
+                shot_confidence = 0.9
             elif fh_bh_vote is not None and abs(fh_bh_vote) >= 0.12:
                 shot_type = "forehand" if fh_bh_vote >= 0.0 else "backhand"
+                shot_confidence = float(min(0.92, 0.55 + 0.16 * abs(fh_bh_vote)))
             elif player_pt is not None:
                 dx = hx - player_pt.foot_x_m
                 is_right_side = (dx >= -0.05) if arc.player == "near" else (dx <= 0.05)
@@ -337,14 +353,23 @@ def classify_shots(
                     shot_type = "forehand" if is_right_side else "backhand"
                 else:
                     shot_type = "backhand" if is_right_side else "forehand"
-            else:
+                shot_confidence = 0.6 if abs(dx) >= 0.35 else 0.45
+            elif abs(hx) >= 0.45:
                 shot_type = (
                     "forehand"
                     if (hx >= 0.0 and arc.player == "near") or (hx <= 0.0 and arc.player == "far")
                     else "backhand"
                 )
+                shot_confidence = 0.4
+            else:
+                # No pose, no player track, contact near centre: do not guess.
+                shot_type = "unknown"
+                shot_confidence = 0.3
 
         final_spin = "slice" if shot_type == "slice" else arc.spin
+        final_spin_confidence = (
+            max(arc.spin_confidence, 0.55) if shot_type == "slice" else arc.spin_confidence
+        )
 
         shots.append(
             ShotEvent(
@@ -360,6 +385,9 @@ def classify_shots(
                 shot_type=shot_type,
                 spin=final_spin,
                 speed_kmh=arc.speed_kmh,
+                avg_speed_kmh=arc.avg_speed_kmh,
+                spin_confidence=round(final_spin_confidence, 3),
+                shot_confidence=round(shot_confidence, 3),
                 peak_height_m=arc.peak_height_m,
                 net_clearance_m=arc.net_clearance_m,
                 hit_pos_m=arc.hit_pos_m,

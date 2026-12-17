@@ -84,7 +84,7 @@ def render_side_view_panel(
                     continue
                 bp_px = wz2p(s.bounce_pos_m[1], 0.0)
                 bcol = (80, 225, 115) if s.in_bounds is not False else (75, 75, 240)
-                cv2.circle(panel, bp_px, 3, bcol, -1, cv2.LINE_AA)
+                cv2.circle(panel, bp_px, 2, bcol, -1, cv2.LINE_AA)
         if (
             active_shot is not None
             and active_shot.bounce_frame is not None
@@ -93,7 +93,7 @@ def render_side_view_panel(
         ):
             bp_px = wz2p(active_shot.bounce_pos_m[1], 0.0)
             bcol = (80, 225, 115) if active_shot.in_bounds is not False else (75, 75, 240)
-            cv2.circle(panel, bp_px, 4, bcol, -1, cv2.LINE_AA)
+            cv2.circle(panel, bp_px, 3, bcol, -1, cv2.LINE_AA)
 
     # Rally-bounded flowing multi-shot elevation ribbon (breaks cleanly across rally boundaries & >10f gaps)
     peak_pt: Optional[tuple[float, float]] = None
@@ -102,21 +102,21 @@ def render_side_view_panel(
         active_shot.shot_type if active_shot else "unknown", (100, 242, 190)
     )
     if active_shot is not None and active_shot.trajectory_3d:
-        traj = active_shot.trajectory_3d
+        traj = [p for p in active_shot.trajectory_3d if p.frame_idx <= frame_idx]
         if len(traj) >= 2:
             prev_layer = panel.copy()
             for i in range(1, len(traj)):
                 p0 = wz2p(traj[i - 1].y_m, traj[i - 1].z_m)
                 p1 = wz2p(traj[i].y_m, traj[i].z_m)
                 cv2.line(prev_layer, p0, p1, col, 1, cv2.LINE_AA)
-            panel = cv2.addWeighted(prev_layer, 0.22, panel, 0.78, 0)
+            panel = cv2.addWeighted(prev_layer, 0.10, panel, 0.90, 0)
 
         traveled = [p for p in traj if p.frame_idx <= frame_idx]
         if traveled:
             peak_bp = max(traveled, key=lambda p: p.z_m)
             peak_pt = (peak_bp.y_m, peak_bp.z_m)
 
-    active_ribbon = extract_active_rally_ribbon(analysis, frame_idx, window_frames=32, max_gap_frames=10)
+    active_ribbon = extract_active_rally_ribbon(analysis, frame_idx, window_frames=10, max_gap_frames=5)
     if len(active_ribbon) >= 2:
         kink_frames = {s.hit_frame for s in analysis.shots} | {
             s.bounce_frame for s in analysis.shots if s.bounce_frame is not None
@@ -131,8 +131,8 @@ def render_side_view_panel(
                 p0 = (int(round(smooth_2d[i - 1][0])), int(round(smooth_2d[i - 1][1])))
                 p1 = (int(round(smooth_2d[i][0])), int(round(smooth_2d[i][1])))
                 u_prog = i / float(n_sm - 1)
-                rib_a = int(round(255.0 * (0.10 + 0.88 * (u_prog ** 1.3))))
-                rib_w = 1 if u_prog < 0.55 else 2
+                rib_a = int(round(255.0 * (0.04 + 0.92 * (u_prog ** 1.6))))
+                rib_w = 1
                 cv2.line(rib_mask, p0, p1, rib_a, rib_w, cv2.LINE_AA)
             a_f = (rib_mask.astype(np.float32) / 255.0)[..., None]
             col_f = np.array([float(col[0]), float(col[1]), float(col[2])], dtype=np.float32)

@@ -349,11 +349,11 @@ def _resolve_rally_start_bounds(
 def extract_active_rally_ribbon(
     analysis: ProjectAnalysis,
     frame_idx: int,
-    window_frames: int = 35,
-    max_gap_frames: int = 10,
+    window_frames: int = 10,
+    max_gap_frames: int = 5,
 ) -> list[BallPoint]:
     """
-    Extract active ball trajectory ribbon (~35 frames) strictly bounded to the current rally
+    Extract active ball trajectory ribbon (~10 frames / ~0.33s comet trail) strictly bounded to the current rally
     and broken across any dead-ball gap (>max_gap_frames) or cross-court reset.
     """
     if not analysis.ball_track:

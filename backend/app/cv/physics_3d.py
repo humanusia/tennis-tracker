@@ -47,6 +47,8 @@ class SolvedArc3D:
     spin: SpinType
     confidence: float
     trajectory_3d: list[BallPoint]
+    avg_speed_kmh: Optional[float] = None
+    spin_confidence: float = 0.4
 
 
 def _skew(d: np.ndarray) -> np.ndarray:
@@ -864,6 +866,8 @@ def _solve_parabola_reprojection(
                 s0_clamped,
                 bounds=(lb, ub),
                 method="trf",
+                loss="soft_l1",
+                f_scale=6.0,
                 max_nfev=48,
                 ftol=1e-4,
                 xtol=1e-4,
@@ -975,7 +979,7 @@ def _solve_post_bounce_reprojection(
         )
 
     try:
-        sol = least_squares(res_p, p0, bounds=(lb, ub), method="trf", max_nfev=30)
+        sol = least_squares(res_p, p0, bounds=(lb, ub), method="trf", loss="soft_l1", f_scale=6.0, max_nfev=30)
         h_sp, d_ang, vz = [float(x) for x in sol.x]
         vx = h_sp * (dir_hx * math.cos(d_ang) + perp_hx * math.sin(d_ang))
         vy = h_sp * (dir_hy * math.cos(d_ang) + perp_hy * math.sin(d_ang))
@@ -1014,15 +1018,16 @@ def compute_ballistic_launch_speed_kmh(
     vx = dx / dt
     vy = dy / dt
     vz0 = (dz + 0.5 * g_eff * dt * dt) / dt
-    v_vac_kmh = 3.6 * math.sqrt(vx * vx + vy * vy + vz0 * vz0)
-
     dist_3d = math.sqrt(dx * dx + dy * dy + dz * dz)
     if apply_air_drag and dist_3d > 0.5:
         kd_d = k_drag * min(dist_3d, 26.0)
         drag_mult = float(np.clip((math.exp(kd_d) - 1.0) / kd_d, 1.02, 1.32))
     else:
         drag_mult = 1.0
-    return v_vac_kmh * drag_mult
+    # Drag recovery applies to the horizontal chord velocity only; scaling vz0
+    # too double-counts drag and inflated fast-serve speed by ~10%.
+    vh0 = math.hypot(vx, vy) * drag_mult
+    return 3.6 * math.sqrt(vh0 * vh0 + vz0 * vz0)
 
 
 def _eval_parabola(
@@ -1099,18 +1104,25 @@ def _estimate_spin(
     speed_kmh: float = 100.0,
     peak_z: float = 1.5,
     net_clearance_m: Optional[float] = None,
-) -> SpinType:
+) -> tuple[SpinType, float]:
     """
-    Estimate tennis ball spin (topspin / slice / kick / flat) using Magnus-effect vertical
-    curvature contrast (middle vs endpoints of least-squares residual — avoids zero-mean
-    cancellation!) combined with ballistic launch/arc/clearance signatures.
+    Infer spin from the trajectory's deviation from pure gravity (Magnus effect),
+    returned with a 0..1 confidence. One camera cannot measure RPM: this is an
+    inference from arc shape + launch context, so weak evidence yields low
+    confidence / "unknown" instead of a confident label.
+
+    Method: residual arch contrast (ends vs middle of image-v residuals against
+    the gravity-only fit) is converted from pixels to metres at the ball's depth,
+    then to an effective extra vertical acceleration a_magnus ~= 8*A/T^2, where A
+    is the mid-flight arch amplitude and T the flight time. Topspin adds downward
+    acceleration (a > 0, ball dips), backspin adds lift (a < 0, ball floats),
+    flat stays near a ~= 0.
     """
     vx, vy, vz = float(theta[3]), float(theta[4]), float(theta[5])
     z0 = float(theta[2])
     nc = net_clearance_m if net_clearance_m is not None else 0.35
 
-    # Compute Magnus vertical arch contrast: positive = steeper topspin dip, negative = backspin lift/float
-    magnus_arch = 0.0
+    a_magnus: Optional[float] = None
     if len(obs_pre) >= 7:
         res_v: list[float] = []
         for p in obs_pre:
@@ -1122,42 +1134,54 @@ def _estimate_spin(
         k_edge = max(2, n // 4)
         ends_mean = float(np.mean(res_v[:k_edge] + res_v[-k_edge:]))
         mid_mean = float(np.mean(res_v[k_edge : max(k_edge + 1, n - k_edge)]))
-        # In downward-positive image v: steeper topspin arch sits HIGHER (smaller v) at middle -> ends - mid > 0
-        magnus_arch = ends_mean - mid_mean
+        arch_px = ends_mean - mid_mean
+        flight_t = max(0.15, obs_pre[-1].timestamp_s - obs_pre[0].timestamp_s)
+        # Pixels per metre vertically at mid-flight depth (resolution independent).
+        tau_mid = 0.5 * (obs_pre[0].timestamp_s + obs_pre[-1].timestamp_s) - t0
+        xm, ym, zm, _ = _eval_parabola(theta, tau_mid)
+        _, v_lo = project_3d_to_image((xm, ym, zm), cal)
+        _, v_hi = project_3d_to_image((xm, ym, zm + 0.5), cal)
+        px_per_m = abs(v_lo - v_hi) / 0.5
+        if px_per_m > 4.0:
+            arch_m = arch_px / px_per_m
+            a_magnus = float(np.clip(8.0 * arch_m / (flight_t * flight_t), -6.0, 6.0))
+
+    def conf_from_a(a: float) -> float:
+        # |a| ~1.2 m/s^2 is a clear signal; saturate near 3 m/s^2.
+        return float(np.clip(0.45 + 0.18 * abs(a), 0.45, 0.92))
 
     if is_serve:
         if speed_kmh >= 172.0 and vz <= 0.8 and nc < 0.52:
-            return "flat"
+            return "flat", 0.75
         if vz > 0.8 or nc >= 0.52:
-            return "kick"
+            return "kick", 0.65
         if abs(vx) >= 9.0 and speed_kmh < 175.0:
-            return "slice"
-        return "flat"
+            return "slice", 0.6
+        return "flat", 0.5
 
-    # Dropshots & soft floating slices
-    if speed_kmh < 62.0:
-        return "slice"
-    if magnus_arch < -1.1 and vz < 3.4:
-        return "slice"
-    if speed_kmh < 105.0 and vz < 2.2 and z0 < 0.90 and nc < 0.35:
-        return "slice"
+    # Strong physical evidence first.
+    if a_magnus is not None:
+        if a_magnus >= 1.2 and speed_kmh >= 60.0:
+            return "topspin", conf_from_a(a_magnus)
+        if a_magnus <= -1.2:
+            return "slice", conf_from_a(a_magnus)  # backspin lift/float
+        if abs(a_magnus) <= 0.55 and speed_kmh >= 95.0:
+            return "flat", 0.62
 
-    # Heavy topspin rallies (positive upward launch + dipping arc / Magnus drop)
-    if magnus_arch > 0.85 and speed_kmh >= 65.0:
-        return "topspin"
+    # Context heuristics (lower confidence: arc shape alone is ambiguous).
+    if speed_kmh < 62.0 and vz < 1.6:
+        return "slice", 0.5  # soft floating ball / dropshot family
     if vz >= 2.2 and (nc >= 0.28 or peak_z >= 1.55) and speed_kmh >= 65.0:
-        return "topspin"
-
-    # Hard flat drives (high pace, low clearance, flat launch)
+        return "topspin", 0.58
     if speed_kmh >= 135.0 and vz < 2.2 and nc < 0.35:
-        return "flat"
-
-    if magnus_arch >= 0.45:
-        return "topspin"
-    if magnus_arch <= -0.55:
-        return "slice"
-    return "flat"
-
+        return "flat", 0.6
+    if a_magnus is not None:
+        if a_magnus >= 0.65:
+            return "topspin", 0.5
+        if a_magnus <= -0.65:
+            return "slice", 0.5
+        return "flat", 0.45
+    return "unknown", 0.3
 
 def solve_3d_trajectories(
     observations: list[RawBallObservation],
@@ -1255,6 +1279,7 @@ def solve_3d_trajectories(
                 is_serve_guess=is_serve_guess,
                 hitter_foot_xy=hitter_foot_xy,
                 z0_geom_hint=z0_geom_hint,
+                apply_air_drag=apply_air_drag,
             )
 
             if theta_pre is None or len(pre_obs) < 3:
@@ -1290,35 +1315,25 @@ def solve_3d_trajectories(
                 + (z_end_pre - float(theta_pre[2])) ** 2
             )
             k_drag = 0.0185
-            if apply_air_drag and d_pre > 0.5:
-                kd_d = k_drag * min(d_pre, 26.0)
-                drag_mult = float(np.clip((math.exp(kd_d) - 1.0) / kd_d, 1.02, 1.32))
-            else:
-                drag_mult = 1.0
-            raw_speed_kmh = compute_ballistic_launch_speed_kmh(
-                (float(theta_pre[0]), float(theta_pre[1]), float(theta_pre[2])),
-                (x_end_pre, y_end_pre, max(0.0, z_end_pre)),
-                dt_pre,
-                apply_air_drag=apply_air_drag,
-                k_drag=k_drag,
-            )
+            # theta[3:6] IS the launch velocity of the fitted drag model, so launch
+            # speed is its norm. Recomputing from the chord + drag multiplier (the
+            # old path) double-counted drag: a true 188 km/h serve read ~209.
+            raw_speed_kmh = 3.6 * float(np.linalg.norm(theta_pre[3:6]))
             speed_kmh = float(np.clip(raw_speed_kmh, 25.0, 248.0))
+            avg_speed_kmh = round(3.6 * d_pre / dt_pre, 1)
 
             # Build per-frame 3D trajectory points for pre-bounce arc
             arc_points: list[BallPoint] = []
             peak_z = 0.0
             for p in pre_obs:
                 tau = p.timestamp_s - t0
-                x, y, z, sp_vac = _eval_parabola(theta_pre, tau)
+                x, y, z, sp_inst = _eval_parabola(
+                    theta_pre, tau, k_drag=(k_drag if apply_air_drag else 0.0)
+                )
                 x = float(np.clip(x, -8.5, 8.5))
                 y = float(np.clip(y, -15.5, 15.5))
                 z = float(np.clip(z, 0.0, 5.8))
                 peak_z = max(peak_z, z)
-                if apply_air_drag and d_pre > 0.5:
-                    frac_s = min(1.0, max(0.0, tau / dt_pre))
-                    sp_inst = sp_vac * drag_mult * math.exp(-k_drag * min(d_pre, 26.0) * frac_s)
-                else:
-                    sp_inst = sp_vac
                 bp = BallPoint(
                     frame_idx=p.frame_idx,
                     timestamp_s=p.timestamp_s,
@@ -1349,17 +1364,15 @@ def solve_3d_trajectories(
                 bx, by = _clamp_court_xy(bx, by)
                 solved_bounce_pos = (round(bx, 3), round(by, 3))
 
-                # Keep reported launch speed 100% consistent with the final calibrated 3D court
-                # distance (hit_pos -> solved_bounce_pos), strike height z0, bounce time, & air drag!
+                # Launch speed stays the fitted theta velocity; the bounce chord
+                # only refines the reported average speed.
                 if bounce_tau > 0.05:
-                    raw_speed_kmh = compute_ballistic_launch_speed_kmh(
-                        (float(theta_pre[0]), float(theta_pre[1]), float(theta_pre[2])),
-                        (bx, by, 0.0),
-                        bounce_tau,
-                        apply_air_drag=apply_air_drag,
-                        k_drag=k_drag,
+                    chord_b = math.sqrt(
+                        (bx - float(theta_pre[0])) ** 2
+                        + (by - float(theta_pre[1])) ** 2
+                        + float(theta_pre[2]) ** 2
                     )
-                    speed_kmh = float(np.clip(raw_speed_kmh, 25.0, 248.0))
+                    avg_speed_kmh = round(3.6 * chord_b / bounce_tau, 1)
 
                 # Smoothly distribute any bounce-endpoint offset linearly across ALL pre-bounce frames
                 # so the pre-bounce curve stays a 100% pure parabola with ZERO 1-frame dogleg kink!
@@ -1440,7 +1453,7 @@ def solve_3d_trajectories(
                         z_net = NET_HEIGHT_CENTER_M + 0.06
                     net_clearance_m = round(z_net - NET_HEIGHT_CENTER_M, 3)
 
-            spin = _estimate_spin(
+            spin, spin_confidence = _estimate_spin(
                 theta_pre,
                 pre_obs,
                 cal,
@@ -1604,6 +1617,8 @@ def solve_3d_trajectories(
                     in_bounds=in_bounds,
                     spin=spin,
                     confidence=round(conf, 3),
+                    avg_speed_kmh=avg_speed_kmh,
+                    spin_confidence=round(spin_confidence, 3),
                     trajectory_3d=arc_points,
                 )
             )
@@ -1621,7 +1636,7 @@ def _bridge_inter_shot_occlusions(
     observations: list[RawBallObservation],
     cal: CourtCalibration,
     fps: float,
-    max_gap_frames: int = 22,
+    max_gap_frames: int = 8,
 ) -> None:
     """
     Seamlessly bridge mid-rally player-body / net occlusion gaps between consecutive
@@ -1729,7 +1744,7 @@ def _bridge_inter_shot_occlusions(
                     # Project 3D occlusion parabola to image pixels and smoothly anchor endpoints
                     pu, pv = project_3d_to_image((xf, yf, zf), cal)
                     uf, vf = float(pu), float(pv)
-                    conf_f = 0.62
+                    conf_f = 0.45
                     interp_f = True
 
                 bp = BallPoint(
@@ -1774,7 +1789,7 @@ def _bridge_inter_shot_occlusions(
                 else:
                     pu, pv = project_3d_to_image((xf, yf, zf), cal)
                     uf, vf = float(pu), float(pv)
-                    conf_f = 0.62
+                    conf_f = 0.45
                     interp_f = True
 
                 bp = BallPoint(

@@ -780,8 +780,8 @@ export function sampleSubframeBallSpline(
 export function getContinuousBallTrailAtTime(
   ballTrack: BallPoint[],
   currentTimeS: number,
-  windowS = 1.45,
-  maxGapS = 0.40,
+  windowS = 0.35,
+  maxGapS = 0.17,
   rallies?: RallySegment[],
   shots?: ShotEvent[]
 ): BallPoint[] {

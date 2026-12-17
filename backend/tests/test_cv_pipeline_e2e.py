@@ -18,8 +18,11 @@ def test_demo_cv_pipeline_end_to_end(tmp_path: Path) -> None:
     assert analysis.calibration.reprojection_error_px < 2.0
     assert analysis.calibration.camera_position_m[2] > 4.0
 
-    # Ball detections during active rallies (should not bloat into dead time)
-    assert len(analysis.ball_track) >= 250
+    # Ball detections during active rallies (should not bloat into dead time).
+    # Threshold lowered from 250: long occlusion gaps (>0.27s) are no longer
+    # filled with invented positions, so ~8 previously hallucinated points in
+    # this demo are now honestly absent instead of drawn in top/side view.
+    assert len(analysis.ball_track) >= 235
     dead_time_pts = [b for b in analysis.ball_track if 7.1 <= b.timestamp_s <= 9.1]
     assert len(dead_time_pts) <= 6, f"Too many false ball detections during dead time: {len(dead_time_pts)}"
 

@@ -154,18 +154,13 @@ def _draw_3d_court(
     line3d((0.0, 0.0, NET_HEIGHT_CENTER_M), (NET_POST_OFFSET_X_M, 0.0, NET_HEIGHT_POST_M), (245, 248, 255), 3)
     line3d((-NET_POST_OFFSET_X_M, 0.0, 0.05), (NET_POST_OFFSET_X_M, 0.0, 0.05), (70, 82, 98), 1)
 
-    # Subtle clean bounce mark when ball hits the court
+    # Bounce landing mark: small solid dot only (no ring/halo)
     if bounce_xy is not None and bounce_u > 0.0:
         bx, by = bounce_xy
-        rad = 0.14 + 0.28 * bounce_u
         bcol = (85, 225, 110) if in_bounds is not False else (75, 75, 240)
-        prev_q = None
-        for k in range(21):
-            ang = (2.0 * math.pi * k) / 20.0
-            q = _proj_pt((bx + rad * math.cos(ang), by + rad * math.sin(ang), 0.015), R, eye, pp, f)
-            if q is not None and prev_q is not None:
-                cv2.line(canvas, (int(round(prev_q[0])), int(round(prev_q[1]))), (int(round(q[0])), int(round(q[1]))), bcol, 2, cv2.LINE_AA)
-            prev_q = q
+        q = _proj_pt((bx, by, 0.015), R, eye, pp, f)
+        if q is not None:
+            cv2.circle(canvas, (int(round(q[0])), int(round(q[1]))), 3, bcol, -1, cv2.LINE_AA)
 
 
 def _limb_radius_m(a: str, b: str) -> float:
@@ -821,7 +816,7 @@ def render_seamless_winner_frame(
 
     # 5. Blazing 3-Layer Comet + Flying Energy Sparks
     b_live = _interp_ball_at_f(analysis.ball_track, frame_f)
-    trail_f_min = max(0.0, frame_f - 0.72 * fps)
+    trail_f_min = max(0.0, frame_f - 0.35 * fps)
     trail_pts = [b for b in analysis.ball_track if trail_f_min <= b.frame_idx <= frame_f]
     chain_2d: list[tuple[float, float]] = []
     last_bf = -999
@@ -852,7 +847,7 @@ def render_seamless_winner_frame(
             a_k = (k / float(n_sp - 1)) ** 1.3
             p0 = (int(round(smooth_pts[k - 1][0])), int(round(smooth_pts[k - 1][1])))
             p1 = (int(round(smooth_pts[k][0])), int(round(smooth_pts[k][1])))
-            cv2.line(glow, p0, p1, aura_bgr, max(2, int(round((3.0 + 8.5 * a_k) * w_mult))), cv2.LINE_AA)
+            cv2.line(glow, p0, p1, aura_bgr, max(1, int(round((1.5 + 3.5 * a_k) * w_mult))), cv2.LINE_AA)
         frame = cv2.addWeighted(glow, 0.38, frame, 0.62, 0)
 
         for k in range(1, n_sp):
@@ -860,7 +855,7 @@ def render_seamless_winner_frame(
             a_k = frac ** 1.25
             p0 = (int(round(smooth_pts[k - 1][0])), int(round(smooth_pts[k - 1][1])))
             p1 = (int(round(smooth_pts[k][0])), int(round(smooth_pts[k][1])))
-            cv2.line(frame, p0, p1, body_bgr, max(1, int(round((1.2 + 3.6 * a_k) * w_mult))), cv2.LINE_AA)
+            cv2.line(frame, p0, p1, body_bgr, max(1, int(round((0.8 + 1.8 * a_k) * w_mult))), cv2.LINE_AA)
             if frac > 0.38:
                 cv2.line(frame, p0, p1, (240, 255, 255), max(1, int(round((0.6 + 1.4 * a_k) * w_mult))), cv2.LINE_AA)
 
@@ -965,57 +960,8 @@ def render_seamless_winner_frame(
         )
         b_acc = (94, 215, 45) if is_in else (68, 68, 239)
 
-        shk_layer = frame.copy()
-        for r_m, col_r, lw_r in [
-            (0.18 + 1.35 * age, b_main, 3),
-            (0.10 + 0.90 * max(0.0, age - 0.12), b_acc, 2),
-        ]:
-            if bounce_world_xy is not None:
-                ring_pts: list[tuple[int, int]] = []
-                for k in range(29):
-                    ang = (k / 28.0) * math.tau
-                    q_r = project_3d_to_image(
-                        (
-                            bounce_world_xy[0] + math.cos(ang) * r_m,
-                            bounce_world_xy[1] + math.sin(ang) * r_m,
-                            0.01,
-                        ),
-                        analysis.calibration,
-                    )
-                    ro_x, ro_y = src_to_out(float(q_r[0]), float(q_r[1]))
-                    ring_pts.append((int(round(ro_x)), int(round(ro_y))))
-                cv2.polylines(shk_layer, [np.array(ring_pts, dtype=np.int32)], False, col_r, lw_r, cv2.LINE_AA)
-            else:
-                rx_e = max(6, int(round(r_m * 28.0)))
-                cv2.ellipse(
-                    shk_layer,
-                    (int(round(bx_o)), int(round(by_o))),
-                    (rx_e, max(3, int(round(rx_e * 0.42)))),
-                    0,
-                    0,
-                    360,
-                    col_r,
-                    lw_r,
-                    cv2.LINE_AA,
-                )
-
-        if age < 0.45:
-            p_h = int(round(50.0 + 54.0 * (1.0 - age)))
-            hw_p = 7
-            pillar_poly = np.array(
-                [
-                    [int(round(bx_o - hw_p)), int(round(by_o))],
-                    [int(round(bx_o + hw_p)), int(round(by_o))],
-                    [int(round(bx_o + 2)), int(round(by_o - p_h))],
-                    [int(round(bx_o - 2)), int(round(by_o - p_h))],
-                ],
-                dtype=np.int32,
-            )
-            cv2.fillConvexPoly(shk_layer, pillar_poly, b_main, lineType=cv2.LINE_AA)
-
-        w_bnc = max(0.24, 0.88 - 0.62 * age)
-        frame = cv2.addWeighted(shk_layer, w_bnc, frame, 1.0 - w_bnc, 0)
-        cv2.ellipse(frame, (int(round(bx_o)), int(round(by_o))), (6, 3), 0, 0, 360, b_acc, -1, cv2.LINE_AA)
+        # Bounce landing: small solid dot only (no expanding ring / pillar)
+        cv2.circle(frame, (int(round(bx_o)), int(round(by_o))), 3, b_acc, -1, cv2.LINE_AA)
 
     if fx_b < 0.999:
         return cv2.addWeighted(frame, fx_b, normal_ar_bgr, 1.0 - fx_b, 0)
@@ -1306,7 +1252,7 @@ def _render_video_animated_winner_frames(
         frame = cv2.addWeighted(ar_layer, ar_alpha, frame, 1.0 - ar_alpha, 0)
 
         # 2. BLAZING 3-LAYER COMET + FLYING ENERGY SPARKS (zero static ball dot!)
-        trail_f_min = max(float(f_start), f_cur - 0.78 * fps)
+        trail_f_min = max(float(f_start), f_cur - 0.35 * fps)
         trail_pts = [b for b in analysis.ball_track if trail_f_min <= b.frame_idx <= f_cur]
         chain_2d: list[tuple[float, float]] = []
         last_bf = -999
@@ -1337,7 +1283,7 @@ def _render_video_animated_winner_frames(
                 a_k = (k / float(n_sp - 1)) ** 1.3
                 p0 = (int(round(smooth_pts[k - 1][0])), int(round(smooth_pts[k - 1][1])))
                 p1 = (int(round(smooth_pts[k][0])), int(round(smooth_pts[k][1])))
-                cv2.line(glow, p0, p1, aura_bgr, max(2, int(round((3.0 + 8.5 * a_k) * w_mult))), cv2.LINE_AA)
+                cv2.line(glow, p0, p1, aura_bgr, max(1, int(round((1.5 + 3.5 * a_k) * w_mult))), cv2.LINE_AA)
             frame = cv2.addWeighted(glow, 0.36, frame, 0.64, 0)
 
             for k in range(1, n_sp):
@@ -1427,44 +1373,8 @@ def _render_video_animated_winner_frames(
             b_main = (245, 200, 48) if (is_in and winner_style == "neon_broadcast") else ((45, 210, 255) if (is_in and winner_style == "esports_finisher") else ((110, 225, 74) if is_in else (68, 68, 239)))
             b_acc = (94, 215, 45) if is_in else (68, 68, 239)
 
-            shk_layer = frame.copy()
-            for r_m, col_r, lw_r in [
-                (0.18 + 1.35 * age, b_main, 3),
-                (0.10 + 0.90 * max(0.0, age - 0.12), b_acc, 2),
-            ]:
-                if bounce_world_xy is not None:
-                    ring_pts: list[tuple[int, int]] = []
-                    for k in range(29):
-                        ang = (k / 28.0) * math.tau
-                        q_r = project_3d_to_image(
-                            (bounce_world_xy[0] + math.cos(ang) * r_m, bounce_world_xy[1] + math.sin(ang) * r_m, 0.01),
-                            analysis.calibration,
-                        )
-                        ro_x, ro_y = src_to_out(float(q_r[0]), float(q_r[1]))
-                        ring_pts.append((int(round(ro_x)), int(round(ro_y))))
-                    cv2.polylines(shk_layer, [np.array(ring_pts, dtype=np.int32)], False, col_r, lw_r, cv2.LINE_AA)
-                else:
-                    rx_e = max(6, int(round(r_m * 26.0 * math.sqrt(max(1.0, cam_zoom)))))
-                    cv2.ellipse(shk_layer, (int(round(bx_o)), int(round(by_o))), (rx_e, max(3, int(round(rx_e * 0.42)))), 0, 0, 360, col_r, lw_r, cv2.LINE_AA)
-
-            # Vertical energy light pillar right on floor impact
-            if age < 0.45:
-                p_h = int(round((48.0 + 52.0 * (1.0 - age)) * math.sqrt(max(1.0, cam_zoom))))
-                hw_p = max(4, int(round(7.0 * math.sqrt(max(1.0, cam_zoom)))))
-                pillar_poly = np.array(
-                    [
-                        [int(round(bx_o - hw_p)), int(round(by_o))],
-                        [int(round(bx_o + hw_p)), int(round(by_o))],
-                        [int(round(bx_o + 2)), int(round(by_o - p_h))],
-                        [int(round(bx_o - 2)), int(round(by_o - p_h))],
-                    ],
-                    dtype=np.int32,
-                )
-                cv2.fillConvexPoly(shk_layer, pillar_poly, b_main, lineType=cv2.LINE_AA)
-
-            w_bnc = max(0.28, 0.88 - 0.58 * age)
-            frame = cv2.addWeighted(shk_layer, w_bnc, frame, 1.0 - w_bnc, 0)
-            cv2.ellipse(frame, (int(round(bx_o)), int(round(by_o))), (6, 3), 0, 0, 360, b_acc, -1, cv2.LINE_AA)
+            # Bounce landing: small solid dot only (no expanding ring / pillar)
+            cv2.circle(frame, (int(round(bx_o)), int(round(by_o))), 3, b_acc, -1, cv2.LINE_AA)
 
         # 5. Kinetic Broadcast Callout + Rolling Speed Odometer (0 -> top speed!)
         reveal = _smoothstep(float(f_start) + 1.0, min(f_hit, float(f_start) + 0.40 * fps), f_cur)
@@ -1766,7 +1676,7 @@ def render_winner_replay_frames(
         if len(trail_2d) >= 2:
             for i in range(1, len(trail_2d)):
                 a = i / float(len(trail_2d))
-                cv2.line(frame, trail_2d[i - 1], trail_2d[i], (44, 242, 214), max(1, int(round(1.0 + 2.4 * a))), cv2.LINE_AA)
+                cv2.line(frame, trail_2d[i - 1], trail_2d[i], (44, 242, 214), 1, cv2.LINE_AA)
 
         bq = _proj_pt(ball_pos, R, eye_v, pp, f_px)
         if bq is not None:

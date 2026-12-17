@@ -630,6 +630,32 @@ def _select_single_ball_track(tracklets: list[_Tracklet]) -> list[RawBallObserva
         if not has_pin and len(free_obs) < 3:
             continue
         for p in free_obs:
+            if not p.is_manual_pin and obs_by_frame:
+                # Continuity gate: a lower-ranked tracklet filling a gap must agree with
+                # the already-accepted track around it. Without this, a false tracklet
+                # (shoe/banner blob) injects a teleport into top/side view ("halu").
+                frames_sorted = sorted(obs_by_frame.keys())
+                prev_f = max((f for f in frames_sorted if f < p.frame_idx), default=None)
+                next_f = min((f for f in frames_sorted if f > p.frame_idx), default=None)
+                rejected = False
+                if prev_f is not None and next_f is not None and (next_f - prev_f) <= 8:
+                    a = obs_by_frame[prev_f]
+                    b = obs_by_frame[next_f]
+                    alpha = (p.frame_idx - prev_f) / float(next_f - prev_f)
+                    exp_u = a.u + alpha * (b.u - a.u)
+                    exp_v = a.v + alpha * (b.v - a.v)
+                    if math.hypot(p.u - exp_u, p.v - exp_v) > 48.0:
+                        rejected = True
+                elif prev_f is not None and (p.frame_idx - prev_f) <= 3:
+                    a = obs_by_frame[prev_f]
+                    if math.hypot(p.u - a.u, p.v - a.v) > 120.0 * (p.frame_idx - prev_f):
+                        rejected = True
+                elif next_f is not None and (next_f - p.frame_idx) <= 3:
+                    b = obs_by_frame[next_f]
+                    if math.hypot(p.u - b.u, p.v - b.v) > 120.0 * (next_f - p.frame_idx):
+                        rejected = True
+                if rejected:
+                    continue
             obs_by_frame[p.frame_idx] = p
 
     return [obs_by_frame[k] for k in sorted(obs_by_frame.keys())]
@@ -665,8 +691,24 @@ def _remove_spike_outliers(
                 d_path = math.hypot(p_cur.u - p_prev.u, p_cur.v - p_prev.v) + math.hypot(
                     p_next.u - p_cur.u, p_next.v - p_cur.v
                 )
-                # Spike shoots way off the chord and snaps right back
+                # Spike shoots off the chord and snaps right back. A real hit/bounce
+                # kink also deviates from the chord, so for smaller deviations we
+                # require confirmation: the following point returns to the pre-spike
+                # trajectory line (snap-back), instead of continuing in a new
+                # direction the way a struck/bounced ball does.
+                snap_back = False
+                if i + 2 < len(pts):
+                    p_after = pts[i + 2]
+                    dt_after = p_after.frame_idx - p_prev.frame_idx
+                    if 3 <= dt_after <= 8:
+                        a2 = (p_next.frame_idx - p_prev.frame_idx) / float(dt_after)
+                        # Where the pre->after chord predicts p_next to be:
+                        pred_u = p_prev.u + a2 * (p_after.u - p_prev.u)
+                        pred_v = p_prev.v + a2 * (p_after.v - p_prev.v)
+                        snap_back = math.hypot(p_next.u - pred_u, p_next.v - pred_v) <= 20.0
                 if dev > 42.0 and d_chord < 0.72 * d_path:
+                    continue
+                if snap_back and dev > 17.0 and d_chord < 0.88 * d_path:
                     continue
             keep.append(p_cur)
         keep.append(pts[-1])
@@ -679,6 +721,9 @@ def _parabolic_gap_fill_and_smooth(
     fps: float,
     max_fill_gap: int = 6,
 ) -> list[RawBallObservation]:
+    # Only interpolate short occlusions (<=0.15s). Longer gaps stay empty so
+    # top/side view shows "not detected" instead of an invented position.
+    max_fill_gap = max(2, min(int(max_fill_gap), int(round(0.15 * max(10.0, float(fps))))))
     if len(obs) < 2:
         return obs
 
@@ -690,7 +735,7 @@ def _parabolic_gap_fill_and_smooth(
         gap = p1.frame_idx - p0.frame_idx
         dist = math.hypot(p1.u - p0.u, p1.v - p0.v)
 
-        if 1 < gap <= max_fill_gap and dist <= 340.0:
+        if 1 < gap <= max_fill_gap and dist <= 72.0 * gap:
             ctx_pts: list[RawBallObservation] = []
             for j in range(max(0, i - 2), i + 1):
                 if p0.frame_idx - obs[j].frame_idx <= 8:
@@ -1042,7 +1087,7 @@ def track_ball_and_players_sequence(
     tracklets = _build_verified_tracklets(cands_per_frame, pin_map, fps, n_frames)
     selected = _select_single_ball_track(tracklets)
     cleaned = _remove_spike_outliers(selected)
-    smoothed = _parabolic_gap_fill_and_smooth(cleaned, fps, max_fill_gap=9)
+    smoothed = _parabolic_gap_fill_and_smooth(cleaned, fps, max_fill_gap=6)
     try:
         from app.cv.neural_tracker import smooth_player_tracks
 

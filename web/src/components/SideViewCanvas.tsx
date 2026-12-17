@@ -197,7 +197,7 @@ export function SideViewCanvas({
           const [bx, by] = wz2p(s.bounce_pos_m[1], 0);
           ctx.fillStyle = s.in_bounds !== false ? "#22c55e" : "#ef4444";
           ctx.beginPath();
-          ctx.arc(bx, by, 3, 0, Math.PI * 2);
+          ctx.arc(bx, by, 2, 0, Math.PI * 2);
           ctx.fill();
         }
       }
@@ -210,7 +210,7 @@ export function SideViewCanvas({
         const [bx, by] = wz2p(activeShot.bounce_pos_m[1], 0);
         ctx.fillStyle = activeShot.in_bounds !== false ? "#22c55e" : "#ef4444";
         ctx.beginPath();
-        ctx.arc(bx, by, 4, 0, Math.PI * 2);
+        ctx.arc(bx, by, 2.5, 0, Math.PI * 2);
         ctx.fill();
       }
     }
@@ -224,11 +224,11 @@ export function SideViewCanvas({
 
     // Subtle dashed preview of current active shot arc + non-overlapping annotations
     if (activeShot && activeShot.trajectory_3d.length > 1) {
-      const traj = activeShot.trajectory_3d;
+      const traj = activeShot.trajectory_3d.filter((pt) => pt.timestamp_s <= currentTimeS);
 
       ctx.save();
       ctx.setLineDash([4, 4]);
-      ctx.strokeStyle = useYellow ? "rgba(216, 244, 46, 0.20)" : `${col}40`;
+      ctx.strokeStyle = useYellow ? "rgba(216, 244, 46, 0.12)" : `${col}40`;
       ctx.lineWidth = 1.1;
       ctx.beginPath();
       traj.forEach((pt, idx) => {
@@ -284,8 +284,8 @@ export function SideViewCanvas({
 
     // Zero-overshoot Centripetal Catmull-Rom (alpha=0.5, >32 deg kink-clamped, monotone-Y, Z>=0) rally-safe ribbon
     const sideRibbonPts = sampleSubframeBallSpline(analysis.ball_track, currentTimeS, {
-      windowS: 1.45,
-      maxGapS: 0.40,
+      windowS: 0.35,
+      maxGapS: 0.17,
       mode: "side_yz",
       shots: analysis.shots,
       rallies: analysis.rallies,
@@ -301,8 +301,8 @@ export function SideViewCanvas({
       for (let i = 1; i < ptsToDraw.length; i++) {
         const alpha = Math.pow(i / total, 1.25);
         ctx.strokeStyle = col;
-        ctx.globalAlpha = 0.08 + 0.86 * alpha;
-        ctx.lineWidth = 0.8 + 1.9 * alpha;
+        ctx.globalAlpha = 0.04 + 0.92 * alpha;
+        ctx.lineWidth = 0.6 + 1.1 * alpha;
         ctx.beginPath();
         ctx.moveTo(ptsToDraw[i - 1][0], ptsToDraw[i - 1][1]);
         ctx.lineTo(ptsToDraw[i][0], ptsToDraw[i][1]);

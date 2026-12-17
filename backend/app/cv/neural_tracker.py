@@ -879,10 +879,10 @@ def track_ball_and_players_neural(
             pin_map[int(p.frame_idx)] = p
 
     cands_per_frame = _suppress_static_hotspots(raw_cands_per_frame, n_frames)
-    tracklets = _build_verified_tracklets(cands_per_frame, pin_map, fps, n_frames, max_gap=10)
+    tracklets = _build_verified_tracklets(cands_per_frame, pin_map, fps, n_frames, max_gap=6)
     selected = _select_single_ball_track(tracklets)
     cleaned = _remove_spike_outliers(selected)
-    smoothed = _parabolic_gap_fill_and_smooth(cleaned, fps, max_fill_gap=10)
+    smoothed = _parabolic_gap_fill_and_smooth(cleaned, fps, max_fill_gap=6)
 
     # Dense interpolated & zero-phase Gaussian smoothed player tracks (near + far)
     near_dense = _interp_player_frames(near_sparse, n_frames, fps)

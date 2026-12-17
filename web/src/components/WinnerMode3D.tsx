@@ -901,7 +901,7 @@ export function WinnerMode3D({
       ctx.restore();
 
       // 2. BLAZING MULTI-LAYER WINNER COMET TRAIL + FLYING ENERGY PARTICLES (zero static ball dot!)
-      const trailWindowS = 0.78;
+      const trailWindowS = 0.35;
       const rawTrail = analysis.ball_track.filter(
         (b) => b.timestamp_s >= Math.max(tStart, vt - trailWindowS) && b.timestamp_s <= vt + 0.012
       );
@@ -1139,71 +1139,11 @@ export function WinnerMode3D({
         const accentRgb = isIn ? "34, 197, 94" : "239, 68, 68";
 
         ctx.save();
-        // True 3D court-plane projected shockwave rings!
-        const drawCourtRing = (radiusM: number, alpha: number, lw: number, rgb: string) => {
-          if (bounceWorldXY) {
-            ctx.strokeStyle = `rgba(${rgb}, ${alpha})`;
-            ctx.lineWidth = lw;
-            ctx.beginPath();
-            let started = false;
-            for (let k = 0; k <= 28; k++) {
-              const ang = (k / 28) * Math.PI * 2;
-              const p = project3DToImage(
-                [
-                  bounceWorldXY[0] + Math.cos(ang) * radiusM,
-                  bounceWorldXY[1] + Math.sin(ang) * radiusM,
-                  0.01,
-                ],
-                analysis.calibration
-              );
-              if (!p) continue;
-              const [sx, sy] = srcToScreen(p[0], p[1]);
-              if (!started) {
-                ctx.moveTo(sx, sy);
-                started = true;
-              } else {
-                ctx.lineTo(sx, sy);
-              }
-            }
-            if (started) ctx.stroke();
-          } else {
-            const rx = radiusM * 26 * Math.sqrt(zoom);
-            ctx.strokeStyle = `rgba(${rgb}, ${alpha})`;
-            ctx.lineWidth = lw;
-            ctx.beginPath();
-            ctx.ellipse(bx, by, rx, rx * 0.42, 0, 0, Math.PI * 2);
-            ctx.stroke();
-          }
-        };
-
-        // Primary & secondary expanding shockwave waves on the court floor
-        drawCourtRing(0.18 + 1.35 * age, Math.max(0.15, 0.95 - 0.8 * age), 2.8, mainRgb);
-        if (age > 0.14) {
-          const age2 = (age - 0.14) / 0.86;
-          drawCourtRing(0.12 + 0.95 * age2, Math.max(0.1, 0.78 - 0.7 * age2), 1.8, accentRgb);
-        }
-
-        // Vertical light pillar flash right as ball impacts floor
-        if (age < 0.42) {
-          const pAlpha = (1 - age / 0.42) * 0.55;
-          const pH = (45 + 55 * (1 - age)) * Math.sqrt(zoom);
-          const pGrad = ctx.createLinearGradient(bx, by, bx, by - pH);
-          pGrad.addColorStop(0, `rgba(${mainRgb}, ${pAlpha})`);
-          pGrad.addColorStop(1, `rgba(${mainRgb}, 0)`);
-          ctx.fillStyle = pGrad;
-          ctx.beginPath();
-          ctx.moveTo(bx - 7 * Math.sqrt(zoom), by);
-          ctx.lineTo(bx + 7 * Math.sqrt(zoom), by);
-          ctx.lineTo(bx + 2, by - pH);
-          ctx.lineTo(bx - 2, by - pH);
-          ctx.closePath();
-          ctx.fill();
-        }
-
+        // Bounce landing: small solid dot only (no expanding ring / pillar)
         // Glowing landing spot core
         ctx.fillStyle = `rgba(${accentRgb}, 0.95)`;
         ctx.beginPath();
-        ctx.ellipse(bx, by, 5.5, 2.6, 0, 0, Math.PI * 2);
+        ctx.arc(bx, by, 3, 0, Math.PI * 2);
         ctx.fill();
 
         // Crisp court-side IN/OUT tag

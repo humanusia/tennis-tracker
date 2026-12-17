@@ -109,7 +109,12 @@ export interface ShotEvent {
   player: PlayerSide;
   shot_type: ShotType;
   spin: SpinType;
+  /** Launch speed right after contact (km/h). */
   speed_kmh: number;
+  /** Chord distance / flight time to bounce or arc end (km/h). */
+  avg_speed_kmh?: number | null;
+  spin_confidence?: number | null;
+  shot_confidence?: number | null;
   peak_height_m: number;
   net_clearance_m?: number | null;
   hit_pos_m: [number, number, number];
