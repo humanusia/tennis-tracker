@@ -24,3 +24,22 @@ Thumbs.db
 # lain-lain
 .cache/
 coverage/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Data project & database lokal (video pertandingan jangan ikut public)
+backend/data/
+*.db
+
+# Model & cache hasil generate
+backend/models/.ov_cache/
+# Kalau model mau tetap gampang didapat: pakai Git LFS atau GitHub Release,
+# jangan commit .pt dan .onnx dua-duanya sebagai file biasa.
+backend/models/*.pt
+backend/models/*.onnx
+
+# TypeScript build info
+*.tsbuildinfo
